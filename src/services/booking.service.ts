@@ -420,7 +420,6 @@ export const estimateBookingPrice = async (input: EstimateBookingInput) => {
   const isAvailable =
     car.isAvailable &&
     !car.soldOut &&
-    Boolean(car.driverInfo) &&
     conflictingBookings.length === 0;
 
   const selected = await loadSelectedAddOns(prisma, input.extraServiceIds);
@@ -493,11 +492,9 @@ export const estimateBookingPrice = async (input: EstimateBookingInput) => {
       ? null
       : car.soldOut
         ? "This vehicle is sold out"
-        : !car.driverInfo
-          ? "This car does not have an assigned driver"
-          : conflictingBookings.length > 0
-            ? "This car is already booked for the selected dates"
-            : "This car is not available",
+        : conflictingBookings.length > 0
+          ? "This car is already booked for the selected dates"
+          : "This car is not available",
     rentalDetails: {
       pickupDate: pDate.toISOString(),
       pickupTime: input.pickupTime || "10:00",
@@ -574,10 +571,7 @@ export const createBooking = async (input: CreateBookingInput, authenticatedUser
       );
     }
 
-    if (!car.driverInfo) {
-      throw new Error("This car does not have an assigned driver");
-    }
-
+    // A driver is optional; link one to the booking only if the car has one.
     const assignedDriver = car.driverInfo;
 
     // 2. Check overlap
@@ -664,7 +658,7 @@ export const createBooking = async (input: CreateBookingInput, authenticatedUser
         bookingReference,
         carId: car.id,
         userId: bookingUserId,
-        driverInfoId: assignedDriver.id,
+        driverInfoId: assignedDriver?.id ?? null,
         pickupDate: pDate,
         pickupTime: input.pickupTime,
         pickupLocation: input.pickupLocation,

@@ -215,14 +215,9 @@ A normal booking will be unavailable when:
 
 - The vehicle is sold out
 - The vehicle is unavailable
-- It has no assigned driver
 - It conflicts with an existing booking or Pay Now hold
 
-When a vehicle has no assigned driver, display the API's reason rather than inventing frontend text:
-
-```text
-This car does not have an assigned driver
-```
+A driver assignment is optional. A vehicle with no assigned driver can still be booked; `driverInfo` is `null` in the estimate and booking responses, so hide the driver section when it is `null`.
 
 Do not remove this vehicle-check from the frontend. The backend will verify it again during booking creation.
 
@@ -466,7 +461,7 @@ Display `response.message` to the customer where appropriate. Do not expose stac
 - Extra descriptions are visible
 - Commercial vehicle mileage is not shown as unlimited when false
 - Sold-out vehicles remain visible and cannot be booked
-- Vehicles without assigned drivers cannot proceed to booking
+- Vehicles without assigned drivers can be booked and show no driver section
 - A fresh estimate runs after every pricing or date change
 - Frontend totals match `pricing.totalPrice`
 - Pay Now uses Stripe.js and backend confirmation
