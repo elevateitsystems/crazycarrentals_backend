@@ -97,7 +97,7 @@ Roles are `USER`, `ADMIN`, and `SUPER_ADMIN`. Admin routes accept `ADMIN` or `SU
 ## Booking flow
 
 1. Pick a car, dates, extras, and renter contact.
-2. The driver shown on the booking is the driver assigned to that car. The renter does not enter a licence. A car with no assigned driver cannot be booked.
+2. The driver shown on the booking is the driver assigned to that car. The renter does not enter a licence. A driver is optional: a car with no assigned driver can still be booked, and `driverInfo` is `null` on that booking.
 3. **Pay now** saves the booking as `PENDING`, holds the car for about 30 minutes, and returns a Stripe `clientSecret`. The website confirms the card with Stripe.js. The booking becomes `CONFIRMED` only after Stripe reports `payment_intent.succeeded`. Pay now includes a 9% discount on the vehicle rate only. The price is charged in AUD.
 4. **Pay at desk** confirms the booking immediately. The payment stays `PENDING_AT_DESK` until an admin collects it.
 5. A confirmed booking becomes `COMPLETED` after its return date and time, or when an admin marks it complete. `isActive` is true only while the status is `CONFIRMED`.
