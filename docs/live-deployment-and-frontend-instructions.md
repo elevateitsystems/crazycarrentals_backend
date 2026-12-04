@@ -41,10 +41,7 @@ Use:
 - `data.airportShuttle.price`
 - `data.airportShuttle.description`
 
-For the current API configuration, display:
-
-- Name: `Launceston Airport Transfers`
-- Price: use the API-provided price
+The admin now edits the name, price, description, hours, and on/off switch. Also use `data.airportShuttle.enabled`, `availableFrom`, and `availableUntil`. See [frontend-update-december-2026.md](frontend-update-december-2026.md).
 
 Send `airportShuttle: true` when the customer selects the transfer.
 Use these estimate response fields:
@@ -277,15 +274,13 @@ Before creating a booking:
 - Stop if the estimate reported `isAvailable: false`
 - Stop if the latest estimate is stale after the customer changes dates or selections
 
-The Terms and Security Deposit content remains static. No CMS or editable API integration is required.
-
-Use the exact static terms acknowledgement returned by:
+The terms and the cancellation policy are now edited by the admin. Use the acknowledgement sentence returned by:
 
 ```text
 GET /api/bookings/extras
 ```
 
-from `data.terms.acknowledgement`.
+from `data.terms.acknowledgement`. The full terms are in `data.terms.content`. See [frontend-update-december-2026.md](frontend-update-december-2026.md).
 
 ## 10. Create booking
 
@@ -467,5 +462,5 @@ Display `response.message` to the customer where appropriate. Do not expose stac
 - Pay Now uses Stripe.js and backend confirmation
 - Pay at Desk does not use Stripe confirmation
 - Terms acknowledgement is ticked and `acceptedTerms: true` is sent
-- Static Terms and Security Deposit content remains unchanged
+- Terms and cancellation policy text come from the API
 - The publishable key is fetched from the API, not hard-coded

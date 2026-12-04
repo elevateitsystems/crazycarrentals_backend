@@ -32,6 +32,7 @@ STRIPE_SECRET_KEY=sk_live_...
 STRIPE_WEBHOOK_SECRET=whsec_...
 STRIPE_PUBLISHABLE_KEY=pk_live_...
 
+# Starting values only. After the first start, change these in admin site settings.
 AIRPORT_TRANSFER_NAME=Launceston Airport Transfers
 AIRPORT_TRANSFER_PRICE=30
 
@@ -96,7 +97,7 @@ Roles are `USER`, `ADMIN`, and `SUPER_ADMIN`. Admin routes accept `ADMIN` or `SU
 
 ## Booking flow
 
-1. Pick a car, dates, extras, and renter contact.
+1. Pick a car, dates, extras, and renter contact. The renter contact includes an optional `residentialAddress`, which the website form requires.
 2. The driver shown on the booking is the driver assigned to that car. The renter does not enter a licence. A driver is optional: a car with no assigned driver can still be booked, and `driverInfo` is `null` on that booking.
 3. **Pay now** saves the booking as `PENDING`, holds the car for about 30 minutes, and returns a Stripe `clientSecret`. The website confirms the card with Stripe.js. The booking becomes `CONFIRMED` only after Stripe reports `payment_intent.succeeded`. Pay now includes a 9% discount on the vehicle rate only. The price is charged in AUD.
 4. **Pay at desk** confirms the booking immediately. The payment stays `PENDING_AT_DESK` until an admin collects it.
@@ -106,7 +107,7 @@ Booking statuses: `PENDING`, `CONFIRMED`, `COMPLETED`, `CANCELLED`.
 
 Payment options: `PAY_NOW`, `PAY_AT_DESK`.
 
-The vehicle charge is the price of each selected rental day added together. A day with a calendar rate uses that rate. A day without one uses the car's default `pricePerDay`. Protection and extras are added per rental day, then the $30 shuttle when selected. Pay now takes 9% off the vehicle charge only. Protection, extras, and the shuttle stay at full price. The saved booking total and the card payment both use this amount. GST is included. Bookings already saved keep the discount they were given.
+The vehicle charge is the price of each selected rental day added together. A day with a calendar rate uses that rate. A day without one uses the car's default `pricePerDay`. Protection and extras are added per rental day, then the airport transfer flat fee when selected. The admin sets that fee in site settings, and it can be `0`. Pay now takes 9% off the vehicle charge only. Protection, extras, and the shuttle stay at full price. The saved booking total and the card payment both use this amount. GST is included. Bookings already saved keep the discount they were given.
 
 ## Email
 
@@ -123,6 +124,8 @@ BOOKING_NOTIFY_EMAIL=info@tasdriverentals.com.au
 ```
 
 The customer and `BOOKING_NOTIFY_EMAIL` both receive a message when a Pay Now booking is held, a pay-at-desk booking is confirmed, a card payment succeeds, a card payment fails, a payment hold expires, a booking is cancelled, a card payment is refunded, or a rental is marked complete. The password reset code is emailed and is not returned by the API. If SMTP is not configured, booking emails are skipped and password reset returns an error.
+
+Customer booking emails are sent as HTML with a plain-text copy. They show the booking reference, vehicle and photo, pick-up and return, the price lines and total, payment option and status, the renter's details, and the cancellation policy from site settings.
 
 ## API
 
@@ -242,6 +245,30 @@ Requires an admin token.
 
 A pay-now create response includes `clientSecret`. Use that with the publishable key in Stripe.js. Do not send card numbers to this API.
 
+### Site settings — `/api/settings` and `/api/admin/settings`
+
+Business settings the admin changes without a redeploy: the airport transfer, the free cancellation window and policy text, and the terms and conditions.
+
+| Method | Path | Access |
+|--------|------|--------|
+| `GET` | `/api/settings` | Public. Returns `airportTransfer`, `cancellation`, and `terms` |
+| `GET` | `/api/admin/settings` | Admin. Returns every stored field |
+| `PATCH` | `/api/admin/settings` | Admin. Send any of the fields below |
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `airportTransferEnabled` | boolean | Off hides the option and rejects bookings that ask for it |
+| `airportTransferName` | string | Shown as the price line |
+| `airportTransferPrice` | number | Flat fee. `0` makes it free |
+| `airportTransferDescription` | string | Shown to customers |
+| `airportTransferStartTime`, `airportTransferEndTime` | `HH:mm` | The pickup time must fall in this window |
+| `freeCancellationHours` | integer | Hours before pickup that cancellation is free |
+| `cancellationPolicy` | string | Policy text. Empty uses a sentence built from the hours |
+| `termsAcknowledgement` | string | Checkbox sentence on checkout |
+| `termsAndConditions` | string | Full terms text |
+
+The settings row is created on first read. The airport transfer name and price start from `AIRPORT_TRANSFER_NAME` and `AIRPORT_TRANSFER_PRICE`. After that, the admin settings are used and the env values are ignored. A booking keeps the transfer name and price it was made with.
+
 ### Dashboard — `/api/admin`
 
 | Method | Path | Access |
@@ -291,7 +318,8 @@ Prisma models in `prisma/schema.prisma`:
 | `Payment` | Pay now or pay at desk |
 | `ExtraService` | Optional add-ons. `isActive` controls the booking list |
 | `Protection` | Protection plan priced per day |
-| `AirportShuttle` | Shuttle selection on a booking |
-| `BookingPersonDetails` | Renter contact stored with the booking |
+| `AirportShuttle` | Airport transfer on a booking, with the name and price at booking time |
+| `BookingPersonDetails` | Renter contact and residential address stored with the booking |
+| `SiteSettings` | Single row of admin-editable business settings |
 | `CarAvailability` | Booked or maintenance windows |
 | `Review` | Car rating and comment |

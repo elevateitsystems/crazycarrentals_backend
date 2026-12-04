@@ -4,7 +4,14 @@ import type Stripe from "stripe";
 import { prisma } from "../config/prisma.js";
 import { env } from "../config/env.js";
 import { formatPublicDriverInfo } from "./driver.service.js";
-import { publicCarFields, PAY_NOW_DISCOUNT_PERCENT, pickupTimeSlots, returnTimeSlots, TERMS_ACKNOWLEDGEMENT, COMPANY_ABN } from "./car-presentation.js";
+import { publicCarFields, PAY_NOW_DISCOUNT_PERCENT, pickupTimeSlots, returnTimeSlots, COMPANY_ABN } from "./car-presentation.js";
+import {
+  assertAirportTransferBookable,
+  getSettings,
+  presentAirportTransfer,
+  presentCancellationPolicy,
+  presentTerms,
+} from "./settings.service.js";
 import {
   groupVehicleRateLines,
   quoteVehicleStay,
@@ -45,6 +52,7 @@ export interface CreateBookingInput {
     lastName: string;
     email: string;
     phoneNumber: string;
+    residentialAddress?: string;
   };
   airportShuttle?: boolean;
   acceptedTerms?: boolean;
@@ -67,34 +75,42 @@ export interface CreateBookingInput {
   };
 }
 
-const AIRPORT_TRANSFER_NAME = () => env.AIRPORT_TRANSFER_NAME;
-const AIRPORT_TRANSFER_PRICE = () => env.AIRPORT_TRANSFER_PRICE;
+// Label for airport transfers booked before the name was saved on the booking.
+const LEGACY_AIRPORT_TRANSFER_NAME = () => env.AIRPORT_TRANSFER_NAME;
 
 const payNowDiscountOnVehicle = (vehicleBase: number) =>
   Number(((vehicleBase * PAY_NOW_DISCOUNT_PERCENT) / 100).toFixed(2));
 
 const notifyBooking = (bookingId: string, kind: BookingNotice, refundNote?: string) => {
   void (async () => {
-    const booking = await prisma.bookings.findUnique({
-      where: { id: bookingId },
-      include: {
-        car: { select: { brand: true, model: true } },
-        bookingPersonDetails: true,
-        user: { select: { name: true, email: true } },
-      },
-    });
+    const [booking, settings] = await Promise.all([
+      prisma.bookings.findUnique({
+        where: { id: bookingId },
+        include: {
+          car: true,
+          bookingPersonDetails: true,
+          user: { select: { name: true, email: true } },
+          extraServices: true,
+          protections: true,
+          airportShuttles: true,
+          payments: true,
+        },
+      }),
+      getSettings(),
+    ]);
     if (!booking) return;
 
     const person = booking.bookingPersonDetails[0];
-    const when = (date: Date, time: string) => {
-      const day = date.toLocaleDateString("en-AU", {
-        timeZone: "Australia/Hobart",
+    const day = (date: Date) =>
+      date.toLocaleDateString("en-AU", {
+        timeZone: "UTC",
+        weekday: "short",
         day: "numeric",
         month: "long",
         year: "numeric",
       });
-      return `${day} at ${time}`;
-    };
+    const payment = booking.payments[0];
+    const isPayNow = payment?.paymentOption === "PAY_NOW";
 
     await sendBookingEmails({
       kind,
@@ -103,13 +119,45 @@ const notifyBooking = (bookingId: string, kind: BookingNotice, refundNote?: stri
         ? `${person.firstName} ${person.lastName}`.trim()
         : booking.user.name,
       customerEmail: person?.email || booking.user.email,
-      vehicle: booking.car ? `${booking.car.brand} ${booking.car.model}` : "Vehicle",
-      pickup: `${when(booking.pickupDate, booking.pickupTime)}, ${booking.pickupLocation}`,
-      returnAt: `${when(booking.returnDate, booking.returnTime)}, ${booking.returnLocation}`,
-      total: new Intl.NumberFormat("en-AU", {
-        style: "currency",
-        currency: "AUD",
-      }).format(booking.totalPrice),
+      customerPhone: person?.phoneNumber ?? null,
+      residentialAddress: person?.residentialAddress ?? null,
+      vehicle: booking.car
+        ? `${booking.car.brand} ${booking.car.model} or similar`
+        : "Vehicle",
+      vehicleImage: booking.car?.images[0] ?? null,
+      vehicleDetails: booking.car
+        ? [
+            `${booking.car.totalSeat} seats`,
+            `${booking.car.doors} doors`,
+            booking.car.transmission === "MANUAL" ? "Manual" : "Automatic",
+            booking.car.unlimitedMileage === false
+              ? booking.car.mileage
+              : "Unlimited mileage",
+          ]
+        : [],
+      pickup: {
+        date: day(booking.pickupDate),
+        time: booking.pickupTime,
+        location: booking.pickupLocation,
+      },
+      returnAt: {
+        date: day(booking.returnDate),
+        time: booking.returnTime,
+        location: booking.returnLocation,
+      },
+      rentalDays: booking.rentalDays ?? 1,
+      lines: buildOrderSummary(booking),
+      total: booking.totalPrice,
+      paymentOption: isPayNow ? "Pay Now (card)" : "Pay at Desk",
+      paymentStatus:
+        payment?.status === "COMPLETED"
+          ? "Paid"
+          : payment?.status === "REFUNDED"
+            ? "Refunded"
+            : isPayNow
+              ? "Awaiting card payment"
+              : "To be paid at pickup",
+      cancellationPolicy: presentCancellationPolicy(settings).policy,
       refundNote,
     });
   })();
@@ -160,7 +208,7 @@ const buildOrderSummary = (booking: {
   car?: { pricePerDay?: number | null } | null;
   extraServices?: Array<{ name: string; pricePerDay: number }>;
   protections?: Array<{ name: string; pricePerDay: number }>;
-  airportShuttles?: Array<{ shuttleService: boolean; price: number }>;
+  airportShuttles?: Array<{ shuttleService: boolean; price: number; name?: string | null }>;
 }) => {
   const days = booking.rentalDays ?? 1;
   const rate = booking.car?.pricePerDay;
@@ -195,7 +243,10 @@ const buildOrderSummary = (booking: {
 
   for (const shuttle of booking.airportShuttles ?? []) {
     if (shuttle.shuttleService) {
-      lines.push({ label: AIRPORT_TRANSFER_NAME(), amount: shuttle.price });
+      lines.push({
+        label: shuttle.name || LEGACY_AIRPORT_TRANSFER_NAME(),
+        amount: shuttle.price,
+      });
     }
   }
 
@@ -229,7 +280,7 @@ const presentBooking = (booking: {
   } | null;
   extraServices?: Array<{ name: string; pricePerDay: number }>;
   protections?: Array<{ name: string; pricePerDay: number }>;
-  airportShuttles?: Array<{ shuttleService: boolean; price: number }>;
+  airportShuttles?: Array<{ shuttleService: boolean; price: number; name?: string | null }>;
   payments?: Array<{ paymentOption?: string; status?: string }>;
   [key: string]: unknown;
 }) => {
@@ -309,7 +360,7 @@ const priceAddOns = (items: PricedAddOn[], days: number) =>
   }));
 
 export const getAvailableExtras = async () => {
-  const [extras, protections] = await Promise.all([
+  const [extras, protections, settings] = await Promise.all([
     prisma.extraService.findMany({
       where: { isActive: true },
       orderBy: { pricePerDay: "desc" },
@@ -326,6 +377,7 @@ export const getAvailableExtras = async () => {
       where: { isActive: true },
       orderBy: { pricePerDay: "asc" },
     }),
+    getSettings(),
   ]);
 
   return {
@@ -353,12 +405,7 @@ export const getAvailableExtras = async () => {
       bondCredit: protection.bondCredit,
       bondDebit: protection.bondDebit,
     })),
-    airportShuttle: {
-      name: AIRPORT_TRANSFER_NAME(),
-      price: AIRPORT_TRANSFER_PRICE(),
-      type: "FLAT_FEE",
-      description: "Launceston Airport pickup and drop-off transfer",
-    },
+    airportShuttle: presentAirportTransfer(settings),
     discounts: {
       payNowDiscountPercent: PAY_NOW_DISCOUNT_PERCENT,
       description: "Save 9% on the vehicle rate when you Pay Now",
@@ -366,9 +413,8 @@ export const getAvailableExtras = async () => {
     timeSlots: pickupTimeSlots(),
     pickupTimeSlots: pickupTimeSlots(),
     returnTimeSlots: returnTimeSlots(),
-    terms: {
-      acknowledgement: TERMS_ACKNOWLEDGEMENT,
-    },
+    terms: presentTerms(settings),
+    cancellation: presentCancellationPolicy(settings),
     company: {
       abn: COMPANY_ABN,
     },
@@ -407,6 +453,11 @@ export const estimateBookingPrice = async (input: EstimateBookingInput) => {
   await releaseExpiredHolds(prisma, input.carId);
   await completeElapsedBookings();
 
+  const settings = await getSettings();
+  if (input.airportShuttle) {
+    assertAirportTransferBookable(settings, input.pickupTime);
+  }
+
   // Active bookings and unexpired Pay Now holds block the dates.
   const conflictingBookings = await prisma.bookings.findMany({
     where: {
@@ -443,7 +494,7 @@ export const estimateBookingPrice = async (input: EstimateBookingInput) => {
     input.pickupDate,
     rentalDays,
   );
-  const shuttlePrice = input.airportShuttle ? AIRPORT_TRANSFER_PRICE() : 0;
+  const shuttlePrice = input.airportShuttle ? settings.airportTransferPrice : 0;
   const baseCarPrice = vehicleQuote.total;
   const subtotal = Number(
     (baseCarPrice + extrasTotal + protectionTotal + shuttlePrice).toFixed(2),
@@ -466,8 +517,8 @@ export const estimateBookingPrice = async (input: EstimateBookingInput) => {
       label: extra.name,
       amount: extra.total,
     })),
-    ...(shuttlePrice > 0
-      ? [{ label: AIRPORT_TRANSFER_NAME(), amount: shuttlePrice }]
+    ...(input.airportShuttle
+      ? [{ label: settings.airportTransferName, amount: shuttlePrice }]
       : []),
     ...(discount > 0 ? [{ label: "Pay Now Discount", amount: -discount }] : []),
   ];
@@ -511,6 +562,9 @@ export const estimateBookingPrice = async (input: EstimateBookingInput) => {
       extrasTotal: Number(extrasTotal.toFixed(2)),
       selectedProtections: selectedProtectionsBreakdown,
       protectionTotal: Number(protectionTotal.toFixed(2)),
+      airportShuttle: input.airportShuttle
+        ? { name: settings.airportTransferName, price: shuttlePrice }
+        : null,
       airportShuttlePrice: shuttlePrice,
       subtotal,
       discount,
@@ -521,7 +575,7 @@ export const estimateBookingPrice = async (input: EstimateBookingInput) => {
       paymentOption: input.paymentOption || "PAY_NOW",
       gstIncluded: true,
       summary,
-      freeCancellationHours: 24,
+      freeCancellationHours: settings.freeCancellationHours,
     },
   };
 };
@@ -549,6 +603,12 @@ export const createBooking = async (input: CreateBookingInput, authenticatedUser
     input.pickupTime,
     input.returnTime
   );
+
+  const settings = await getSettings();
+  if (input.airportShuttle) {
+    assertAirportTransferBookable(settings, input.pickupTime);
+  }
+  const residentialAddress = input.bookingPersonDetails.residentialAddress?.trim() || null;
 
   const created = await prisma.$transaction(async (tx) => {
     await releaseExpiredHolds(tx, input.carId);
@@ -610,6 +670,7 @@ export const createBooking = async (input: CreateBookingInput, authenticatedUser
             email: normalizedEmail,
             name: `${input.bookingPersonDetails.firstName} ${input.bookingPersonDetails.lastName}`.trim(),
             phoneNumber: input.bookingPersonDetails.phoneNumber,
+            address: residentialAddress,
             passwordHash,
             role: "USER",
           },
@@ -637,7 +698,7 @@ export const createBooking = async (input: CreateBookingInput, authenticatedUser
       input.pickupDate,
       rentalDays,
     );
-    const shuttlePrice = input.airportShuttle ? AIRPORT_TRANSFER_PRICE() : 0;
+    const shuttlePrice = input.airportShuttle ? settings.airportTransferPrice : 0;
     const baseCarPrice = vehicleQuote.total;
     const subtotal = Number(
       (baseCarPrice + extrasTotal + protectionTotal + shuttlePrice).toFixed(2),
@@ -692,6 +753,7 @@ export const createBooking = async (input: CreateBookingInput, authenticatedUser
         lastName: input.bookingPersonDetails.lastName,
         email: input.bookingPersonDetails.email.trim().toLowerCase(),
         phoneNumber: input.bookingPersonDetails.phoneNumber,
+        residentialAddress,
       },
     });
 
@@ -701,7 +763,8 @@ export const createBooking = async (input: CreateBookingInput, authenticatedUser
         data: {
           bookingId: booking.id,
           shuttleService: true,
-          price: AIRPORT_TRANSFER_PRICE(),
+          name: settings.airportTransferName,
+          price: shuttlePrice,
         },
       });
     }
@@ -1285,7 +1348,27 @@ export const handleStripeWebhook = async (rawBody: Buffer, signature: string) =>
   }
 };
 
-// 7. Cancel booking (free cancellation up to 24 hrs before pickup)
+const BUSINESS_TIME_ZONE = "Australia/Hobart";
+
+// Pickup date and time are entered as Tasmanian local time. Convert to a real
+// instant so the cancellation window counts from the actual pickup time.
+const pickupInstant = (pickupDate: Date, pickupTime: string) => {
+  const day = pickupDate.toISOString().slice(0, 10);
+  const time = /^\d{2}:\d{2}$/.test(pickupTime) ? pickupTime : "10:00";
+  const asUtc = Date.parse(`${day}T${time}:00Z`);
+  const offset = new Intl.DateTimeFormat("en-AU", {
+    timeZone: BUSINESS_TIME_ZONE,
+    timeZoneName: "longOffset",
+  })
+    .formatToParts(new Date(asUtc))
+    .find((part) => part.type === "timeZoneName")?.value;
+  const match = offset?.match(/GMT([+-])(\d{2}):(\d{2})/);
+  if (!match) return asUtc;
+  const minutes = (Number(match[2]) * 60 + Number(match[3])) * (match[1] === "-" ? -1 : 1);
+  return asUtc - minutes * 60 * 1000;
+};
+
+// 7. Cancel booking (free cancellation window comes from admin settings)
 export const cancelBooking = async (
   idOrRef: string,
   userId?: string,
@@ -1319,13 +1402,11 @@ export const cancelBooking = async (
     throw new Error("A completed booking cannot be cancelled");
   }
 
-  // Check 24hr cancellation policy
-  const now = Date.now();
-  const pickupTimeMs = new Date(booking.pickupDate).getTime();
-  const hoursUntilPickup = (pickupTimeMs - now) / (1000 * 60 * 60);
-
-  // If cancelling less than 24h, we still allow but flag
-  const isFreeCancellation = hoursUntilPickup >= 24;
+  // Late cancellations are still allowed, but flagged as outside the free window.
+  const settings = await getSettings();
+  const pickupTimeMs = pickupInstant(booking.pickupDate, booking.pickupTime);
+  const hoursUntilPickup = (pickupTimeMs - Date.now()) / (1000 * 60 * 60);
+  const isFreeCancellation = hoursUntilPickup >= settings.freeCancellationHours;
 
   const onlinePayment =
     booking.payments.find((payment) => payment.paymentOption === "PAY_NOW") ?? null;
@@ -1399,6 +1480,7 @@ export const cancelBooking = async (
       cancellation: {
         cancelledAt: new Date().toISOString(),
         isFreeCancellation,
+        freeCancellationHours: settings.freeCancellationHours,
         hoursUntilPickup: Number(hoursUntilPickup.toFixed(1)),
         refundStatus:
           onlineResult === "refunded"
