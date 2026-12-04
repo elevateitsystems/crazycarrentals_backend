@@ -3,8 +3,6 @@ export const STANDARD_COVER_LABEL =
   "Includes Standard cover: reduce excess $6,600.00";
 export const PROTECTION_UPGRADE_NOTE =
   "You will be able to upgrade your protection after selecting the vehicle";
-export const TERMS_ACKNOWLEDGEMENT =
-  "I acknowledge that I have read, understood and agree to the TasDrive Rentals Terms and Conditions";
 export const COMPANY_ABN = "31 793 813 481";
 
 const timeSlotsBetween = (startMinutes: number, endMinutes: number) => {

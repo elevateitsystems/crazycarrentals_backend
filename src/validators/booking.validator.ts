@@ -31,6 +31,8 @@ export const createBookingSchema = z.object({
     lastName: z.string().min(1, "Last name is required"),
     email: z.string().email("Invalid email format"),
     phoneNumber: z.string().min(4, "Phone number is required"),
+    // Optional here so checkouts already in progress keep working; the frontend form requires it.
+    residentialAddress: z.string().trim().max(300, "Residential address is too long").optional(),
   }),
   airportShuttle: z.boolean().optional().default(false),
   acceptedTerms: z.boolean().optional(),

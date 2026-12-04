@@ -265,6 +265,8 @@ model BookingPersonDetails {
     phoneNumber String
     email       String
 
+    residentialAddress String?
+
     createdAt DateTime @default(now())
     updatedAt DateTime @updatedAt
 
@@ -292,7 +294,9 @@ model AirportShuttle {
     bookingId      String
     shuttleService Boolean @default(false)
 
-    price Float @default(0)
+    // Name and price at the time of booking, so later admin edits do not change old bookings.
+    name  String?
+    price Float   @default(0)
 
     createdAt DateTime @default(now())
     updatedAt DateTime @updatedAt
@@ -348,3 +352,24 @@ enum paymentOption {
     PAY_AT_DESK
 }
 
+
+// Business settings the admin edits from the dashboard. Always a single row with id "default".
+model SiteSettings {
+    id String @id @default("default")
+
+    airportTransferEnabled     Boolean @default(true)
+    airportTransferName        String  @default("Launceston Airport Transfers")
+    airportTransferPrice       Float   @default(30)
+    airportTransferDescription String  @default("Launceston Airport pickup and drop-off transfer")
+    airportTransferStartTime   String  @default("08:00")
+    airportTransferEndTime     String  @default("22:00")
+
+    freeCancellationHours Int    @default(24)
+    cancellationPolicy    String @default("")
+
+    termsAcknowledgement String @default("I acknowledge that I have read, understood and agree to the TasDrive Rentals Terms and Conditions")
+    termsAndConditions   String @default("")
+
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+}

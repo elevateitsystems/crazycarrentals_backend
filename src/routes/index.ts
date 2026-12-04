@@ -9,6 +9,7 @@ import dashboardRoutes from './dashboard.routes.js';
 import extraRoutes from './extra.routes.js';
 import protectionRoutes from './protection.routes.js';
 import paymentRoutes from './payment.routes.js';
+import { adminSettingsRoutes, publicSettingsRoutes } from './settings.routes.js';
 
 const router = Router();
 
@@ -28,6 +29,8 @@ router.use('/bookings', bookingRoutes);
 router.use('/payments', paymentRoutes);
 router.use('/admin/extras', extraRoutes);
 router.use('/admin/protections', protectionRoutes);
+router.use('/admin/settings', adminSettingsRoutes);
+router.use('/settings', publicSettingsRoutes);
 router.use('/admin', dashboardRoutes);
 
 export default router;
